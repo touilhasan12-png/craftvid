@@ -1,0 +1,74 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Build and validate model
+        run: |
+          python3 tools/build_all.py
+          python3 tools/validate.py
+      - name: Render 240 PNG frames
+        run: python3 tools/scene_render.py scenes/guardian.py
+      - name: Verify frame count
+        run: test "$(find out/frames -name '*.png' | wc -l)" -eq 240
+      - name: Encode MP4 and GIF
+        run: |
+          ffmpeg -y -framerate 24 -i out/frames/%04d.png -c:v libx264 -pix_fmt yuv420p -crf 18 -movflags +faststart out/scene.mp4
+          ffmpeg -y -i out/scene.mp4 -vf "fps=12,scale=360:-1:flags=neighbor,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse" out/scene.gif
+      - name: Build offline preview and Java pack
+        run: |
+          python3 tools/build_preview.py scenes/guardian.py
+          python3 tools/export_java.py scenes/guardian.py
+          cd out/java && zip -qr ../craftvid-java-pack.zip craftvid_pack INSTALL.md
+      - name: Build Pages site
+        run: |
+          mkdir -p site
+          cp out/scene.mp4 out/scene.gif out/preview.html site/
+          cp out/guardian/guardian.bbmodel out/guardian/atlas.png site/
+          cp -r out/shots site/
+          cat > site/index.html <<'HTML'
+          <!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>CraftVid</title><style>body{margin:0;padding:30px;background:#111827;color:#fff;font-family:system-ui;text-align:center}video{max-width:100%;max-height:75vh;border-radius:14px}a{display:inline-block;color:#67e8f9;margin:12px;padding:9px;border:1px solid #334155;border-radius:8px}</style></head><body><h1>CraftVid Crystal Guardian</h1><video src="scene.mp4" autoplay muted loop controls playsinline></video><p><a href="preview.html">معاينة WebGL</a><a href="guardian.bbmodel">تحميل Blockbench</a><a href="scene.gif">GIF</a></p></body></html>
+          HTML
+      - uses: actions/upload-artifact@v4
+        with:
+          name: craftvid-outputs
+          path: |
+            out/scene.mp4
+            out/scene.gif
+            out/preview.html
+            out/shots/**
+            out/guardian/**
+            out/craftvid-java-pack.zip
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
