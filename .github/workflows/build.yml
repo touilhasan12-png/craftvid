@@ -65,6 +65,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
+    continue-on-error: true
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -72,3 +73,10 @@ jobs:
       - name: Deploy Pages
         id: deployment
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Pages not enabled notice
+        if: steps.deployment.outcome == 'failure'
+        run: |
+          echo "GitHub Pages is not enabled yet for this repository."
+          echo "Enable it from: Settings > Pages > Source: GitHub Actions."
+          echo "The build artifacts are still available in craftvid-outputs."
